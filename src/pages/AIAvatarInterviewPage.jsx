@@ -162,8 +162,8 @@ export function AIAvatarInterviewPage() {
     setIsAnalyzing(true);
     setAnalysisResult(null);
 
-    setTimeout(() => {
-      const result = handleAnswerSubmit(currentQIndex, candidateText);
+    setTimeout(async () => {
+      const result = await handleAnswerSubmit(currentQIndex, candidateText);
       setAnalysisResult(result);
       setIsAnalyzing(false);
     }, 1300);

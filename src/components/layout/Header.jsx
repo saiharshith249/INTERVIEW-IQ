@@ -2,7 +2,7 @@ import React from 'react';
 import { useApp } from '../../context/AppContext';
 
 export function Header() {
-  const { currentPage, setCurrentPage, user, userRole } = useApp();
+  const { currentPage, setCurrentPage, user, userRole, backendStatus } = useApp();
 
   const getPageMeta = (page) => {
     switch (page) {
@@ -48,6 +48,29 @@ export function Header() {
       </div>
 
       <div className="header-right">
+        {/* Live Backend Indicator Pill */}
+        <div style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: '6px',
+          padding: '4px 10px',
+          background: backendStatus?.connected ? 'rgba(5, 150, 105, 0.08)' : 'rgba(217, 119, 6, 0.08)',
+          border: `1px solid ${backendStatus?.connected ? 'rgba(5, 150, 105, 0.25)' : 'rgba(217, 119, 6, 0.25)'}`,
+          borderRadius: 'var(--radius-full)',
+          fontSize: '0.74rem',
+          fontWeight: 600,
+          color: backendStatus?.connected ? '#059669' : '#D97706'
+        }}>
+          <span style={{
+            width: '6px',
+            height: '6px',
+            borderRadius: '50%',
+            backgroundColor: backendStatus?.connected ? '#059669' : '#D97706',
+            boxShadow: backendStatus?.connected ? '0 0 6px rgba(5, 150, 105, 0.6)' : 'none'
+          }}></span>
+          <span>{backendStatus?.connected ? 'FastAPI Backend Online' : 'Local Prototype Mode'}</span>
+        </div>
+
         {/* Quick Launch Interview Button if not on interview page */}
         {currentPage !== 'interview' && currentPage !== 'setup' && (
           <button

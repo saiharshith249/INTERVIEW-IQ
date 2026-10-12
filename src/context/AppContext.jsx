@@ -12,6 +12,7 @@ import {
   analyzeCandidateAnswer, 
   SAMPLE_RESUMES 
 } from '../data/mockData';
+import { checkBackendHealth, analysisApi } from '../services/api';
 
 export function AppProvider({ children }) {
   // Navigation State
@@ -19,6 +20,15 @@ export function AppProvider({ children }) {
   const [currentPage, setCurrentPage] = useState('landing');
   const [isAuthenticated, setIsAuthenticated] = useState(true);
   const [userRole, setUserRole] = useState('candidate'); // 'candidate' or 'admin'
+  const [backendStatus, setBackendStatus] = useState({ connected: false, version: null });
+
+  useEffect(() => {
+    checkBackendHealth().then(res => {
+      if (res && res.status === 'healthy') {
+        setBackendStatus({ connected: true, version: res.version });
+      }
+    }).catch(() => {});
+  }, []);
 
   // User Profile State
   const [user, setUser] = useState(() => {
@@ -165,12 +175,40 @@ export function AppProvider({ children }) {
     setCurrentPage('interview');
   };
 
-  // Save an answer for current question and perform simulated AI analysis
-  const handleAnswerSubmit = (questionIndex, answerText) => {
-    if (!activeInterview) return;
+  // Save an answer for current question and perform AI analysis (FastAPI live or client fallback)
+  const handleAnswerSubmit = async (questionIndex, answerText) => {
+    if (!activeInterview) return null;
 
     const currentQ = activeInterview.questions[questionIndex];
-    const analysis = analyzeCandidateAnswer(currentQ, answerText);
+    let analysis = null;
+
+    if (backendStatus.connected) {
+      try {
+        const liveAnalysis = await analysisApi.analyzeNLP({
+          user_answer: answerText,
+          question_text: currentQ.question,
+          expected_concepts: currentQ.expectedConcepts || []
+        });
+        analysis = {
+          relevance: Math.round(liveAnalysis.relevance_score),
+          technical: Math.round(liveAnalysis.technical_accuracy_score),
+          communication: Math.round(liveAnalysis.communication_score),
+          sentiment: liveAnalysis.sentiment,
+          feedback: liveAnalysis.feedback_strengths?.[0] || "Structured technical articulation.",
+          strengths: liveAnalysis.feedback_strengths || [],
+          areasForImprovement: liveAnalysis.feedback_improvements || [],
+          detectedConcepts: liveAnalysis.detected_concepts || [],
+          missingConcepts: liveAnalysis.missing_concepts || [],
+          followUpPrompt: liveAnalysis.follow_up_prompt
+        };
+      } catch (err) {
+        console.warn("Live backend NLP fallback:", err);
+      }
+    }
+
+    if (!analysis) {
+      analysis = analyzeCandidateAnswer(currentQ, answerText);
+    }
 
     const updatedAnswers = [...activeInterview.answers];
     updatedAnswers[questionIndex] = {
@@ -181,10 +219,10 @@ export function AppProvider({ children }) {
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     };
 
-    setActiveInterview({
-      ...activeInterview,
+    setActiveInterview(prev => ({
+      ...prev,
       answers: updatedAnswers
-    });
+    }));
 
     return analysis;
   };
@@ -386,6 +424,7 @@ export function AppProvider({ children }) {
         setIsAuthenticated,
         userRole,
         setUserRole,
+        backendStatus,
         user,
         setUser,
         adminCandidates,
