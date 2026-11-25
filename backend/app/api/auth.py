@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Header
+from typing import Optional
 from sqlalchemy.orm import Session
 from ..db.session import get_db
 from ..models import User, CandidateProfile, AuditLog
@@ -7,9 +8,31 @@ from ..services.auth_service import verify_password, get_password_hash, create_a
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
-def get_current_user(token: str = None, db: Session = Depends(get_db)):
-    # Fallback or authorization header extraction
-    pass
+def get_current_user(authorization: Optional[str] = Header(None), db: Session = Depends(get_db)) -> User:
+    if not authorization:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication credentials were not provided"
+        )
+    if not authorization.startswith("Bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid authorization header format"
+        )
+    token = authorization.split(" ")[1]
+    payload = decode_access_token(token)
+    if not payload or "sub" not in payload:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired authentication token"
+        )
+    user = db.query(User).filter(User.email == payload["sub"].lower()).first()
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User associated with token not found"
+        )
+    return user
 
 @router.post("/signup", response_model=TokenResponse)
 def signup(data: UserSignup, db: Session = Depends(get_db)):
@@ -128,17 +151,13 @@ def demo_login(data: DemoLogin, db: Session = Depends(get_db)):
         }
 
 @router.get("/me")
-def get_current_user_profile(token: str = None, db: Session = Depends(get_db)):
-    # Default to candidate profile
-    user = db.query(User).filter(User.email == "candidate@interviewiq.com").first()
-    if not user:
-        raise HTTPException(status_code=404, detail="Candidate not found")
+def get_current_user_profile(user: User = Depends(get_current_user)):
     profile = user.profile
     return {
         "id": user.id,
         "email": user.email,
         "role": user.role,
-        "name": profile.full_name if profile else "Rahul Sharma",
+        "name": profile.full_name if profile else ("Administrator" if user.role == "admin" else "Candidate"),
         "targetRole": profile.target_role if profile else "Full Stack Engineer",
         "degree": profile.degree if profile else "B.Tech Computer Science",
         "college": profile.college if profile else "Institute of Technology",
@@ -149,11 +168,16 @@ def get_current_user_profile(token: str = None, db: Session = Depends(get_db)):
     }
 
 @router.put("/profile")
-def update_profile(data: ProfileUpdate, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.email == "candidate@interviewiq.com").first()
-    if not user or not user.profile:
-        raise HTTPException(status_code=404, detail="Profile not found")
+def update_profile(data: ProfileUpdate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     profile = user.profile
+    if not profile:
+        profile = CandidateProfile(
+            user_id=user.id,
+            full_name=user.email.split("@")[0],
+            target_role=data.target_role or "Full Stack Engineer"
+        )
+        db.add(profile)
+        db.flush()
     if data.full_name:
         profile.full_name = data.full_name
     if data.target_role:

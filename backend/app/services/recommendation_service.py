@@ -1,3 +1,4 @@
+from typing import List, Dict, Any
 from .skill_gap_service import ROLE_BENCHMARKS
 
 CAREER_ROLES_METADATA = [
@@ -41,12 +42,26 @@ CAREER_ROLES_METADATA = [
 class RecommendationService:
     @staticmethod
     def get_recommendations(
-        candidate_skills: list, 
+        candidate_skills: List[str] = None, 
         interview_score: float = 78.0,
         experience_level: str = "Fresher"
-    ) -> list:
-        candidate_set = {s.lower().strip() for s in candidate_skills}
+    ) -> List[Dict[str, Any]]:
+        """
+        Calibrated Career Recommendation Engine:
+        Suitability = (Skill Match Ratio * 0.65) + (Interview Performance Factor * 0.35)
+        Handles empty or sparse profiles gracefully and returns transparent point attributions.
+        """
+        candidate_skills = candidate_skills or []
+        candidate_set = {s.lower().strip() for s in candidate_skills if s and s.strip()}
         recommendations = []
+
+        # Safe bounding of interview performance factor
+        if interview_score is None or interview_score <= 0:
+            effective_score = 65.0
+        else:
+            effective_score = min(100.0, max(20.0, float(interview_score)))
+
+        perf_factor = effective_score / 100.0
 
         for role in CAREER_ROLES_METADATA:
             reqs = role["primary_skills"]
@@ -60,16 +75,31 @@ class RecommendationService:
                 else:
                     missing.append(r)
 
-            skill_match_ratio = len(matching) / len(reqs)
-            
-            # Weighted suitability: 65% skill coverage + 35% interview technical performance
-            perf_factor = min(1.0, max(0.4, interview_score / 100.0))
-            suitability_score = round(min(96.0, max(40.0, (skill_match_ratio * 65.0) + (perf_factor * 35.0))), 1)
+            total_reqs = len(reqs)
+            skill_match_ratio = (len(matching) / total_reqs) if total_reqs > 0 else 0.0
+
+            # 65% Skill Vector Overlap + 35% Interview Performance
+            skill_points = round(skill_match_ratio * 65.0, 1)
+            perf_points = round(perf_factor * 35.0, 1)
+            raw_suitability = skill_points + perf_points
+
+            # Bounded between 25% and 98%
+            suitability_score = round(min(98.0, max(25.0, raw_suitability)), 1)
 
             reasoning = (
-                f"Candidate possesses {len(matching)} of {len(reqs)} core competencies for {role['title']}. "
-                f"Demonstrated technical interview proficiency of {interview_score}%."
+                f"Candidate exhibits {len(matching)} of {total_reqs} primary skills ({round(skill_match_ratio * 100)}% coverage) "
+                f"with evaluated technical interview score of {effective_score}%."
             )
+
+            formula_breakdown = {
+                "skill_match_ratio": round(skill_match_ratio, 3),
+                "skill_component_points": skill_points,
+                "skill_component_max": 65.0,
+                "interview_performance_factor": round(perf_factor, 3),
+                "interview_component_points": perf_points,
+                "interview_component_max": 35.0,
+                "total_suitability_score": suitability_score
+            }
 
             recommendations.append({
                 "title": role["title"],
@@ -79,7 +109,8 @@ class RecommendationService:
                 "industry_demand": role["industry_demand"],
                 "matching_skills": matching,
                 "missing_skills": missing,
-                "reasoning": reasoning
+                "reasoning": reasoning,
+                "formula_breakdown": formula_breakdown
             })
 
         # Rank by suitability score descending

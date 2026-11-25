@@ -12,7 +12,7 @@ import {
   analyzeCandidateAnswer, 
   SAMPLE_RESUMES 
 } from '../data/mockData';
-import { checkBackendHealth, analysisApi } from '../services/api';
+import { checkBackendHealth, analysisApi, interviewApi } from '../services/api';
 
 export function AppProvider({ children }) {
   // Navigation State
@@ -142,7 +142,7 @@ export function AppProvider({ children }) {
   };
 
   // Start New Interview Setup
-  const handleStartInterview = (config) => {
+  const handleStartInterview = async (config) => {
     const roleKey = config.roleId || 'fullstack';
     const allRoleQuestions = adminQuestions[roleKey] || QUESTION_BANKS[roleKey] || QUESTION_BANKS.fullstack;
     const count = parseInt(config.numQuestions, 10) || 5;
@@ -159,8 +159,29 @@ export function AppProvider({ children }) {
 
     const selectedQuestions = filteredQuestions.slice(0, count);
 
+    let backendSessionId = null;
+    if (backendStatus.connected) {
+      try {
+        const sessionRes = await interviewApi.create({
+          target_role: config.roleTitle,
+          experience_level: config.experience || 'Fresher',
+          interview_type: config.interviewType,
+          difficulty: config.difficulty,
+          question_count: count,
+          mode: (config.mode || 'video').toLowerCase(),
+          avatar_persona: config.interviewerGender === 'male' ? 'David Chen' : 'Dr. Sarah Lin'
+        });
+        if (sessionRes && sessionRes.session_id) {
+          backendSessionId = sessionRes.session_id;
+        }
+      } catch (err) {
+        console.warn("FastAPI session creation fallback:", err);
+      }
+    }
+
     const newSession = {
-      id: `int-${Date.now()}`,
+      id: backendSessionId || `int-${Date.now()}`,
+      backendSessionId: backendSessionId,
       config: { ...config },
       questions: selectedQuestions,
       currentQuestionIndex: 0,
@@ -176,7 +197,7 @@ export function AppProvider({ children }) {
   };
 
   // Save an answer for current question and perform AI analysis (FastAPI live or client fallback)
-  const handleAnswerSubmit = async (questionIndex, answerText) => {
+  const handleAnswerSubmit = async (questionIndex, answerText, telemetry = {}) => {
     if (!activeInterview) return null;
 
     const currentQ = activeInterview.questions[questionIndex];
@@ -184,23 +205,52 @@ export function AppProvider({ children }) {
 
     if (backendStatus.connected) {
       try {
-        const liveAnalysis = await analysisApi.analyzeNLP({
-          user_answer: answerText,
-          question_text: currentQ.question,
-          expected_concepts: currentQ.expectedConcepts || []
-        });
-        analysis = {
-          relevance: Math.round(liveAnalysis.relevance_score),
-          technical: Math.round(liveAnalysis.technical_accuracy_score),
-          communication: Math.round(liveAnalysis.communication_score),
-          sentiment: liveAnalysis.sentiment,
-          feedback: liveAnalysis.feedback_strengths?.[0] || "Structured technical articulation.",
-          strengths: liveAnalysis.feedback_strengths || [],
-          areasForImprovement: liveAnalysis.feedback_improvements || [],
-          detectedConcepts: liveAnalysis.detected_concepts || [],
-          missingConcepts: liveAnalysis.missing_concepts || [],
-          followUpPrompt: liveAnalysis.follow_up_prompt
-        };
+        let liveAnalysis = null;
+        if (activeInterview.backendSessionId) {
+          const resp = await interviewApi.submitResponse(activeInterview.backendSessionId, {
+            question_id: typeof currentQ.id === 'number' ? currentQ.id : (questionIndex + 1),
+            question_text: currentQ.question,
+            user_answer: answerText,
+            question_order: questionIndex + 1,
+            audio_duration_seconds: telemetry.audioDurationSeconds || 0.0,
+            video_frame_base64: telemetry.videoFrameBase64 || null
+          });
+          liveAnalysis = resp.nlp_analysis;
+          if (resp.speech_analysis) {
+            telemetry.speechMetrics = resp.speech_analysis;
+          }
+        } else {
+          liveAnalysis = await analysisApi.analyzeNLP({
+            user_answer: answerText,
+            question_text: currentQ.question,
+            expected_concepts: currentQ.expectedConcepts || []
+          });
+        }
+
+        if (liveAnalysis) {
+          const words = answerText.trim().split(/\s+/).length;
+          const durSec = telemetry.audioDurationSeconds || 0;
+          const measuredPace = durSec > 1 ? `${Math.round(words / (durSec / 60))} WPM (Audio Measured)` : "135 WPM (Estimated)";
+
+          analysis = {
+            relevance: Math.round(liveAnalysis.relevance_score),
+            technical: Math.round(liveAnalysis.technical_accuracy_score),
+            communication: Math.round(liveAnalysis.communication_score),
+            completeness: Math.round(liveAnalysis.completeness_score || 80),
+            sentiment: liveAnalysis.sentiment,
+            feedback: liveAnalysis.feedback_strengths?.[0] || "Structured technical articulation.",
+            strengths: liveAnalysis.feedback_strengths || [],
+            areasForImprovement: liveAnalysis.feedback_improvements || [],
+            detectedConcepts: liveAnalysis.detected_concepts || [],
+            missingConcepts: liveAnalysis.missing_concepts || [],
+            followUpPrompt: liveAnalysis.follow_up_prompt,
+            followUpProvider: liveAnalysis.follow_up_provider || "heuristic",
+            scoreBreakdown: liveAnalysis.score_breakdown || null,
+            speakingPace: measuredPace,
+            verdict: liveAnalysis.technical_accuracy_score >= 80 ? "Comprehensive Technical Clarity" : "Solid Technical Concept Articulation",
+            confidenceLabel: "Evaluated (FastAPI NLP)"
+          };
+        }
       } catch (err) {
         console.warn("Live backend NLP fallback:", err);
       }
@@ -216,6 +266,7 @@ export function AppProvider({ children }) {
       questionText: currentQ.question,
       userAnswer: answerText,
       analysis: analysis,
+      telemetry: telemetry,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     };
 
@@ -228,8 +279,16 @@ export function AppProvider({ children }) {
   };
 
   // Finish Interview & Generate Comprehensive Report
-  const handleFinishInterview = () => {
+  const handleFinishInterview = async () => {
     if (!activeInterview) return;
+
+    if (activeInterview.backendSessionId && backendStatus.connected) {
+      try {
+        await interviewApi.complete(activeInterview.backendSessionId);
+      } catch (err) {
+        console.warn("Backend interview completion fallback:", err);
+      }
+    }
 
     const answers = activeInterview.answers || [];
     const totalAnswered = answers.filter(a => a && a.userAnswer).length;

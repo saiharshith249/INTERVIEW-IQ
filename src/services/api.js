@@ -58,7 +58,15 @@ export const interviewApi = {
   complete: (sessionId) => request(`/interviews/${sessionId}/complete`, {
     method: 'POST'
   }),
-  getHistory: () => request('/interviews/history/all')
+  getHistory: () => request('/interviews/history/all'),
+  requestFollowUp: (sessionId, data) => request(`/interviews/${sessionId}/follow-up`, {
+    method: 'POST',
+    body: JSON.stringify(data)
+  }),
+  generateQuestion: (data) => request('/interviews/generate-contextual-question', {
+    method: 'POST',
+    body: JSON.stringify(data)
+  })
 };
 
 export const analysisApi = {
@@ -73,10 +81,30 @@ export const analysisApi = {
   analyzeVisual: (data) => request('/analysis/visual', {
     method: 'POST',
     body: JSON.stringify(data)
-  })
+  }),
+  uploadAudio: (audioBlob, transcript = '') => {
+    const formData = new FormData();
+    formData.append('audio_file', audioBlob, 'recorded_response.wav');
+    if (transcript) formData.append('transcript', transcript);
+    return fetch(`${API_BASE_URL}/analysis/audio`, {
+      method: 'POST',
+      body: formData
+    }).then(res => res.json());
+  }
 };
 
 export const resumeApi = {
+  uploadDocument: (file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return fetch(`${API_BASE_URL}/resumes/upload`, {
+      method: 'POST',
+      body: formData
+    }).then(res => {
+      if (!res.ok) throw new Error(`HTTP Error ${res.status}`);
+      return res.json();
+    });
+  },
   uploadText: (rawText) => {
     const formData = new FormData();
     formData.append('raw_text', rawText);

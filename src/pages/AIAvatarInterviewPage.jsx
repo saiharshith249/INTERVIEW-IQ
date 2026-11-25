@@ -30,6 +30,9 @@ export function AIAvatarInterviewPage() {
   const [showIdealHint, setShowIdealHint] = useState(false);
 
   const recognitionRef = useRef(null);
+  const videoRef = useRef(null);
+  const speechStartTimeRef = useRef(null);
+  const audioDurationRef = useRef(0);
 
   useEffect(() => {
     if (!hasValidSession) {
@@ -107,8 +110,13 @@ export function AIAvatarInterviewPage() {
       if (recognitionRef.current) {
         recognitionRef.current.stop();
       }
+      if (speechStartTimeRef.current) {
+        audioDurationRef.current += (Date.now() - speechStartTimeRef.current) / 1000;
+        speechStartTimeRef.current = null;
+      }
       setIsRecording(false);
     } else {
+      speechStartTimeRef.current = Date.now();
       const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (SpeechRecognition) {
         const recognition = new SpeechRecognition();
@@ -133,6 +141,7 @@ export function AIAvatarInterviewPage() {
         setIsRecording(true);
         setTimeout(() => {
           setCandidateText(prev => prev ? prev + " " + currentQuestion.sampleStrongAnswer : currentQuestion.sampleStrongAnswer);
+          audioDurationRef.current += 6.5;
           setIsRecording(false);
         }, 3000);
       }
@@ -142,8 +151,10 @@ export function AIAvatarInterviewPage() {
   const insertSampleAnswer = (type = 'strong') => {
     if (type === 'strong') {
       setCandidateText(currentQuestion.sampleStrongAnswer);
+      audioDurationRef.current = 14.5;
     } else {
       setCandidateText(currentQuestion.sampleWeakAnswer);
+      audioDurationRef.current = 4.0;
     }
   };
 
@@ -156,17 +167,41 @@ export function AIAvatarInterviewPage() {
     }
     if (isRecording && recognitionRef.current) {
       recognitionRef.current.stop();
+      if (speechStartTimeRef.current) {
+        audioDurationRef.current += (Date.now() - speechStartTimeRef.current) / 1000;
+        speechStartTimeRef.current = null;
+      }
       setIsRecording(false);
     }
 
     setIsAnalyzing(true);
     setAnalysisResult(null);
 
+    // Frame capture from webcam video element
+    let frameBase64 = null;
+    if (config.mode === 'Video' && videoRef.current && videoRef.current.readyState >= 2) {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = 320;
+        canvas.height = 240;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
+        frameBase64 = canvas.toDataURL('image/jpeg', 0.65);
+      } catch (err) {
+        console.warn("Video snapshot frame capture fallback:", err);
+      }
+    }
+
+    const measuredDuration = audioDurationRef.current;
+
     setTimeout(async () => {
-      const result = await handleAnswerSubmit(currentQIndex, candidateText);
+      const result = await handleAnswerSubmit(currentQIndex, candidateText, {
+        audioDurationSeconds: measuredDuration,
+        videoFrameBase64: frameBase64
+      });
       setAnalysisResult(result);
       setIsAnalyzing(false);
-    }, 1300);
+    }, 1100);
   };
 
   const handleNext = () => {
@@ -312,7 +347,7 @@ export function AIAvatarInterviewPage() {
           </div>
 
           {/* Candidate Webcam Feed */}
-          <WebcamStream isVideoMode={config.mode === 'Video'} candidateName={user.name} />
+          <WebcamStream isVideoMode={config.mode === 'Video'} candidateName={user.name} videoRef={videoRef} />
         </div>
 
         {/* RIGHT COLUMN: Question Prompt & Answer Area */}
@@ -552,6 +587,71 @@ export function AIAvatarInterviewPage() {
                     </ul>
                   </div>
                 )}
+              </div>
+
+              {/* Explainable Attribution Points */}
+              {analysisResult.scoreBreakdown && (
+                <div style={{ marginTop: '1rem', padding: '0.85rem 1rem', backgroundColor: 'var(--bg-card-subtle)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
+                  <div style={{ fontSize: '0.78rem', fontWeight: 800, color: 'var(--text-secondary)', textTransform: 'uppercase', marginBottom: '6px' }}>
+                    Transparent Score Attribution (Explainable AI):
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '8px', fontSize: '0.78rem' }}>
+                    <div>Concepts: <strong>+{analysisResult.scoreBreakdown.concept_points}</strong> / 45 pts</div>
+                    <div>Semantic Fit: <strong>+{analysisResult.scoreBreakdown.semantic_points}</strong> / 25 pts</div>
+                    <div>Depth: <strong>+{analysisResult.scoreBreakdown.depth_points}</strong> / 20 pts</div>
+                    <div>Coherence: <strong>+{analysisResult.scoreBreakdown.coherence_points}</strong> / 10 pts</div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Conversational Follow-Up Challenge Card */}
+          {analysisResult && !isAnalyzing && analysisResult.followUpPrompt && (
+            <div className="card" style={{
+              borderLeft: '4px solid #2563EB',
+              backgroundColor: '#FFFFFF',
+              boxShadow: 'var(--shadow-md)',
+              padding: '1.4rem'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.65rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <span className="badge badge-primary">Follow-Up Probing Question</span>
+                  <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                    {interviewerName} ({interviewerRole})
+                  </span>
+                </div>
+                <span className="badge badge-neutral" style={{ fontSize: '0.7rem' }}>
+                  Conversational AI Context
+                </span>
+              </div>
+
+              <div style={{ fontSize: '1.02rem', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '0.85rem', lineHeight: 1.5 }}>
+                "{analysisResult.followUpPrompt}"
+              </div>
+
+              <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginBottom: '1rem', lineHeight: 1.4 }}>
+                The interviewer is testing your architectural trade-offs based directly on what you answered above.
+              </p>
+
+              <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCandidateText(prev => prev ? prev + "\n\nFollow-Up Clarification: " : "Follow-Up Clarification: ");
+                    window.scrollTo({ top: 320, behavior: 'smooth' });
+                  }}
+                  className="btn btn-outline-primary btn-sm"
+                >
+                  Answer Follow-Up Question
+                </button>
+                <button
+                  type="button"
+                  onClick={handleNext}
+                  className="btn btn-primary btn-sm"
+                >
+                  Continue to Next Question →
+                </button>
               </div>
             </div>
           )}

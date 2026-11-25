@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 
-export function WebcamStream({ isVideoMode = true, candidateName = "Rahul Sharma" }) {
-  const videoRef = useRef(null);
+export function WebcamStream({ isVideoMode = true, candidateName = "Rahul Sharma", videoRef: externalVideoRef }) {
+  const internalVideoRef = useRef(null);
+  const videoRef = externalVideoRef || internalVideoRef;
   const [hasCameraPermission, setHasCameraPermission] = useState(false);
   const [cameraActive, setCameraActive] = useState(true);
 
@@ -34,7 +35,7 @@ export function WebcamStream({ isVideoMode = true, candidateName = "Rahul Sharma
         stream.getTracks().forEach(track => track.stop());
       }
     };
-  }, [isVideoMode, cameraActive]);
+  }, [isVideoMode, cameraActive, videoRef]);
 
   const toggleCamera = () => {
     setCameraActive(!cameraActive);

@@ -1,5 +1,7 @@
 import uuid
 from datetime import datetime
+from typing import Optional, List
+from pydantic import BaseModel
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from ..db.session import get_db
@@ -11,6 +13,7 @@ from ..schemas.interview import InterviewCreate, ResponseSubmit
 from ..services.nlp_service import nlp_service
 from ..services.speech_service import speech_service
 from ..services.visual_service import visual_service
+from ..services.llm_service import llm_service
 
 router = APIRouter(prefix="/interviews", tags=["Interviews"])
 
@@ -116,6 +119,9 @@ def submit_response(session_id: str, data: ResponseSubmit, db: Session = Depends
     if not interview:
         raise HTTPException(status_code=404, detail="Interview session not found")
 
+    if interview.status == "completed":
+        raise HTTPException(status_code=400, detail="Cannot submit responses to a completed interview session.")
+
     # Fetch question metadata for reference concepts
     question = db.query(InterviewQuestion).filter(InterviewQuestion.id == data.question_id).first()
     expected_concepts = question.expected_concepts if question else ["Architecture", "Scalability", "Tradeoffs"]
@@ -129,55 +135,119 @@ def submit_response(session_id: str, data: ResponseSubmit, db: Session = Depends
         reference_answer=ref_answer
     )
 
-    # 2. Speech Analysis
+    # 2. Dynamic Contextual Follow-Up via LLM Service
+    follow_up_data = llm_service.generate_follow_up(
+        question_text=data.question_text,
+        user_answer=data.user_answer,
+        expected_concepts=expected_concepts,
+        detected_concepts=nlp_result["detected_concepts"],
+        missing_concepts=nlp_result["missing_concepts"],
+        target_role=interview.target_role or "Full Stack Engineer"
+    )
+    nlp_result["follow_up_prompt"] = follow_up_data["follow_up_question"]
+    nlp_result["follow_up_provider"] = follow_up_data["provider_source"]
+
+    # 3. Speech Analysis
     speech_result = speech_service.analyze_speech(
         transcript=data.user_answer,
         audio_duration_seconds=data.audio_duration_seconds or 0.0,
-        is_audio_source=(data.audio_duration_seconds and data.audio_duration_seconds > 0)
+        is_audio_source=(data.audio_duration_seconds is not None and data.audio_duration_seconds > 0)
     )
 
-    # 3. Visual Cues (if video frame attached)
+    # 4. Visual Cues (if video frame attached)
     visual_result = visual_service.analyze_frame_data(
         frame_base64=data.video_frame_base64,
         video_enabled=(interview.mode == "video")
     )
 
-    # Persist Response
-    resp = InterviewResponse(
-        interview_id=session_id,
-        question_id=data.question_id,
-        question_text=data.question_text,
-        user_answer=data.user_answer,
-        question_order=data.question_order,
-        audio_duration_seconds=speech_result["duration_seconds"],
-        words_per_minute=speech_result["words_per_minute"],
-        filler_word_count=speech_result["filler_word_count"]
-    )
-    db.add(resp)
-    db.flush()
+    # Duplicate Prevention: Check if response for this question already exists in this session
+    existing_resp = db.query(InterviewResponse).filter(
+        InterviewResponse.interview_id == session_id,
+        InterviewResponse.question_id == data.question_id
+    ).first()
 
-    # Persist Transcript
-    trans = Transcript(
-        response_id=resp.id,
-        raw_transcript=data.user_answer,
-        speech_features=speech_result
-    )
-    db.add(trans)
+    if existing_resp:
+        resp = existing_resp
+        resp.user_answer = data.user_answer
+        resp.question_text = data.question_text
+        resp.question_order = data.question_order
+        resp.audio_duration_seconds = speech_result["duration_seconds"]
+        resp.words_per_minute = speech_result["words_per_minute"]
+        resp.filler_word_count = speech_result["filler_word_count"]
+        
+        # Update or recreate transcript
+        if resp.transcript:
+            resp.transcript.raw_transcript = data.user_answer
+            resp.transcript.speech_features = speech_result
+        else:
+            trans = Transcript(
+                response_id=resp.id,
+                raw_transcript=data.user_answer,
+                speech_features=speech_result
+            )
+            db.add(trans)
 
-    # Persist Analysis Result
-    analysis = AnalysisResult(
-        response_id=resp.id,
-        relevance_score=nlp_result["relevance_score"],
-        technical_accuracy_score=nlp_result["technical_accuracy_score"],
-        communication_score=nlp_result["communication_score"],
-        sentiment=nlp_result["sentiment"],
-        feedback_strengths=nlp_result["feedback_strengths"],
-        feedback_improvements=nlp_result["feedback_improvements"],
-        detected_concepts=nlp_result["detected_concepts"],
-        missing_concepts=nlp_result["missing_concepts"],
-        follow_up_prompt=nlp_result["follow_up_prompt"]
-    )
-    db.add(analysis)
+        # Update or recreate analysis
+        if resp.analysis:
+            resp.analysis.relevance_score = nlp_result["relevance_score"]
+            resp.analysis.technical_accuracy_score = nlp_result["technical_accuracy_score"]
+            resp.analysis.communication_score = nlp_result["communication_score"]
+            resp.analysis.sentiment = nlp_result["sentiment"]
+            resp.analysis.feedback_strengths = nlp_result["feedback_strengths"]
+            resp.analysis.feedback_improvements = nlp_result["feedback_improvements"]
+            resp.analysis.detected_concepts = nlp_result["detected_concepts"]
+            resp.analysis.missing_concepts = nlp_result["missing_concepts"]
+            resp.analysis.follow_up_prompt = nlp_result["follow_up_prompt"]
+        else:
+            analysis = AnalysisResult(
+                response_id=resp.id,
+                relevance_score=nlp_result["relevance_score"],
+                technical_accuracy_score=nlp_result["technical_accuracy_score"],
+                communication_score=nlp_result["communication_score"],
+                sentiment=nlp_result["sentiment"],
+                feedback_strengths=nlp_result["feedback_strengths"],
+                feedback_improvements=nlp_result["feedback_improvements"],
+                detected_concepts=nlp_result["detected_concepts"],
+                missing_concepts=nlp_result["missing_concepts"],
+                follow_up_prompt=nlp_result["follow_up_prompt"]
+            )
+            db.add(analysis)
+    else:
+        # Persist New Response
+        resp = InterviewResponse(
+            interview_id=session_id,
+            question_id=data.question_id,
+            question_text=data.question_text,
+            user_answer=data.user_answer,
+            question_order=data.question_order,
+            audio_duration_seconds=speech_result["duration_seconds"],
+            words_per_minute=speech_result["words_per_minute"],
+            filler_word_count=speech_result["filler_word_count"]
+        )
+        db.add(resp)
+        db.flush()
+
+        trans = Transcript(
+            response_id=resp.id,
+            raw_transcript=data.user_answer,
+            speech_features=speech_result
+        )
+        db.add(trans)
+
+        analysis = AnalysisResult(
+            response_id=resp.id,
+            relevance_score=nlp_result["relevance_score"],
+            technical_accuracy_score=nlp_result["technical_accuracy_score"],
+            communication_score=nlp_result["communication_score"],
+            sentiment=nlp_result["sentiment"],
+            feedback_strengths=nlp_result["feedback_strengths"],
+            feedback_improvements=nlp_result["feedback_improvements"],
+            detected_concepts=nlp_result["detected_concepts"],
+            missing_concepts=nlp_result["missing_concepts"],
+            follow_up_prompt=nlp_result["follow_up_prompt"]
+        )
+        db.add(analysis)
+
     db.commit()
 
     return {
@@ -185,14 +255,71 @@ def submit_response(session_id: str, data: ResponseSubmit, db: Session = Depends
         "question_id": data.question_id,
         "nlp_analysis": nlp_result,
         "speech_analysis": speech_result,
-        "visual_analysis": visual_result
+        "visual_analysis": visual_result,
+        "follow_up_prompt": nlp_result["follow_up_prompt"],
+        "follow_up_provider": nlp_result.get("follow_up_provider", "heuristic")
     }
+
+class FollowUpRequest(BaseModel):
+    question_text: str
+    user_answer: str
+    expected_concepts: Optional[List[str]] = None
+    target_role: Optional[str] = "Full Stack Engineer"
+
+@router.post("/{session_id}/follow-up")
+def request_follow_up(session_id: str, payload: FollowUpRequest, db: Session = Depends(get_db)):
+    interview = db.query(Interview).filter(Interview.id == session_id).first()
+    if not interview:
+        raise HTTPException(status_code=404, detail="Interview session not found")
+
+    role = payload.target_role or interview.target_role or "Full Stack Engineer"
+    expected = payload.expected_concepts or ["Architecture", "Scalability", "Tradeoffs"]
+
+    # Analyze answer briefly
+    nlp = nlp_service.analyze_answer(payload.user_answer, payload.question_text, expected)
+    follow_up = llm_service.generate_follow_up(
+        question_text=payload.question_text,
+        user_answer=payload.user_answer,
+        expected_concepts=expected,
+        detected_concepts=nlp["detected_concepts"],
+        missing_concepts=nlp["missing_concepts"],
+        target_role=role
+    )
+
+    return follow_up
+
+class GenerateQuestionRequest(BaseModel):
+    target_role: str
+    difficulty: Optional[str] = "Medium"
+    experience_level: Optional[str] = "Fresher"
+    topic_hint: Optional[str] = None
+
+@router.post("/generate-contextual-question")
+def generate_contextual_question(payload: GenerateQuestionRequest):
+    return llm_service.generate_contextual_question(
+        target_role=payload.target_role,
+        difficulty=payload.difficulty or "Medium",
+        experience_level=payload.experience_level or "Fresher",
+        topic_hint=payload.topic_hint
+    )
 
 @router.post("/{session_id}/complete")
 def complete_interview(session_id: str, db: Session = Depends(get_db)):
     interview = db.query(Interview).filter(Interview.id == session_id).first()
     if not interview:
         raise HTTPException(status_code=404, detail="Interview session not found")
+
+    # Idempotent handling for completed interviews
+    if interview.status == "completed" and interview.report:
+        return {
+            "session_id": session_id,
+            "status": "completed",
+            "overall_score": interview.overall_score,
+            "technical_score": interview.technical_score,
+            "communication_score": interview.communication_score,
+            "relevance_score": interview.relevance_score,
+            "message": "Interview session already finalized."
+        }
 
     responses = db.query(InterviewResponse).filter(InterviewResponse.interview_id == session_id).all()
     if not responses:

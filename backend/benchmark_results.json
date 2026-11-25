@@ -1,0 +1,51 @@
+{
+  "question_generation": {
+    "p50_ms": 0.0,
+    "p95_ms": 0.01,
+    "min_ms": 0.0,
+    "max_ms": 0.01,
+    "mean_ms": 0.0
+  },
+  "follow_up_synthesis": {
+    "p50_ms": 0.0,
+    "p95_ms": 0.01,
+    "min_ms": 0.0,
+    "max_ms": 0.01,
+    "mean_ms": 0.0
+  },
+  "speech_analysis": {
+    "p50_ms": 0.02,
+    "p95_ms": 0.3,
+    "min_ms": 0.02,
+    "max_ms": 0.3,
+    "mean_ms": 0.04
+  },
+  "nlp_semantic_analysis": {
+    "p50_ms": 0.02,
+    "p95_ms": 0.26,
+    "min_ms": 0.02,
+    "max_ms": 0.26,
+    "mean_ms": 0.04
+  },
+  "career_recommendations": {
+    "p50_ms": 0.04,
+    "p95_ms": 0.06,
+    "min_ms": 0.04,
+    "max_ms": 0.06,
+    "mean_ms": 0.04
+  },
+  "report_generation": {
+    "p50_ms": 0.85,
+    "p95_ms": 24.4,
+    "min_ms": 0.82,
+    "max_ms": 24.4,
+    "mean_ms": 2.46
+  },
+  "database_state_recovery": {
+    "p50_ms": 0.31,
+    "p95_ms": 0.66,
+    "min_ms": 0.31,
+    "max_ms": 0.66,
+    "mean_ms": 0.34
+  }
+}

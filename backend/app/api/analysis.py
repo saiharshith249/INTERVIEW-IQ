@@ -1,4 +1,4 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, UploadFile, File, Form
 from pydantic import BaseModel
 from typing import Optional, List
 from ..services.nlp_service import nlp_service
@@ -47,3 +47,24 @@ def analyze_visual(data: VisualRequest):
         video_enabled=data.video_enabled
     )
     return result
+
+@router.post("/audio")
+async def analyze_audio_upload(
+    audio_file: UploadFile = File(...),
+    transcript: Optional[str] = Form("")
+):
+    audio_bytes = await audio_file.read()
+    filename = audio_file.filename or "recording.wav"
+
+    result = speech_service.analyze_speech(
+        transcript=transcript or "",
+        audio_bytes=audio_bytes,
+        filename=filename,
+        is_audio_source=True
+    )
+    return {
+        "status": "success",
+        "filename": filename,
+        "audio_bytes_size": len(audio_bytes),
+        "speech_analysis": result
+    }

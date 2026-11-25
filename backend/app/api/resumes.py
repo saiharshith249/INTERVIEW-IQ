@@ -1,3 +1,4 @@
+import os
 from fastapi import APIRouter, UploadFile, File, Form, Depends, HTTPException
 from sqlalchemy.orm import Session
 from typing import Optional
@@ -21,18 +22,13 @@ async def upload_resume(
     filename = "pasted_text.txt"
 
     if file:
-        filename = file.filename
+        raw_filename = file.filename or "uploaded_document"
+        filename = os.path.basename(raw_filename.replace('\\', '/'))
         content = await file.read()
-        if filename.lower().endswith(".pdf"):
-            try:
-                extracted_text = resume_parser.extract_text_from_pdf(content)
-            except Exception as e:
-                raise HTTPException(status_code=400, detail=f"PDF extraction error: {str(e)}")
-        else:
-            try:
-                extracted_text = content.decode("utf-8")
-            except Exception:
-                extracted_text = str(content)
+        try:
+            extracted_text = resume_parser.extract_text_from_document(content, filename)
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Document parsing error for {filename}: {str(e)}")
     elif raw_text:
         extracted_text = raw_text
     else:
