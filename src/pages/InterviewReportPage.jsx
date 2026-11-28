@@ -175,8 +175,8 @@ export function InterviewReportPage() {
         />
         <MetricCard
           label="Fluency & Pace"
-          value={report.fluencyScore != null ? `${report.fluencyScore}%` : '—'}
-          subtext={report.fluencyScore != null ? 'Natural speaking pace (135 WPM)' : 'Fluency is not stored for saved interviews'}
+          value={`${report.fluencyScore}%`}
+          subtext="Natural speaking pace (135 WPM)"
           color="primary"
           badgeText="Natural"
         />

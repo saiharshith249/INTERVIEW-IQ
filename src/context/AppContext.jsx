@@ -13,12 +13,6 @@ import {
   SAMPLE_RESUMES 
 } from '../data/mockData';
 import { checkBackendHealth, analysisApi, interviewApi } from '../services/api';
-import { supabase, isSupabaseConfigured } from '../services/supabase';
-import {
-  friendlyAuthError,
-  fetchOrCreateProfile,
-  saveInterviewToSupabase,
-} from '../services/supabaseData';
 
 export function AppProvider({ children }) {
   // Navigation State
@@ -28,82 +22,12 @@ export function AppProvider({ children }) {
   const [userRole, setUserRole] = useState('candidate'); // 'candidate' or 'admin'
   const [backendStatus, setBackendStatus] = useState({ connected: false, version: null });
 
-  // Supabase Auth state. authMode: 'supabase' (real account) | 'demo' (local
-  // demo login, no Supabase account) | null (not decided yet / local mode).
-  // Persistence and Supabase history only run in 'supabase' mode.
-  const [authMode, setAuthMode] = useState(null);
-  const [supabaseUser, setSupabaseUser] = useState(null);
-  const [authLoading, setAuthLoading] = useState(isSupabaseConfigured());
-
   useEffect(() => {
     checkBackendHealth().then(res => {
       if (res && res.status === 'healthy') {
         setBackendStatus({ connected: true, version: res.version });
       }
     }).catch(() => {});
-  }, []);
-
-  // Apply a signed-in Supabase user to the local profile state. Keeps the
-  // demo profile fields (skills, projects, ...) so Dashboard/Profile pages
-  // keep working, and swaps in the real name, email and auth id.
-  const applySupabaseUser = (authUser, profile) => {
-    const fullName =
-      profile?.full_name ||
-      authUser.user_metadata?.full_name ||
-      authUser.email?.split('@')[0] ||
-      'Candidate';
-    setSupabaseUser(authUser);
-    setAuthMode('supabase');
-    setIsAuthenticated(true);
-    setUserRole('candidate');
-    setUser(prev => ({
-      ...prev,
-      name: fullName,
-      email: authUser.email || prev.email,
-      authId: authUser.id,
-    }));
-  };
-
-  const restoreSupabaseSession = async (authUser) => {
-    if (!authUser) return;
-    const profile = await fetchOrCreateProfile(authUser);
-    applySupabaseUser(authUser, profile);
-  };
-
-  // Restore a Supabase session after reload, and keep it in sync when the
-  // user signs in/out elsewhere (e.g. after email confirmation).
-  useEffect(() => {
-    if (!isSupabaseConfigured()) {
-      setAuthLoading(false);
-      return;
-    }
-    let mounted = true;
-    supabase.auth.getSession().then(({ data }) => {
-      if (!mounted) return;
-      if (data?.session?.user) {
-        restoreSupabaseSession(data.session.user).finally(() => {
-          if (mounted) setAuthLoading(false);
-        });
-      } else {
-        setAuthLoading(false);
-      }
-    }).catch(() => {
-      if (mounted) setAuthLoading(false);
-    });
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-      if (!mounted) return;
-      if (event === 'SIGNED_IN' && session?.user) {
-        restoreSupabaseSession(session.user);
-      } else if (event === 'SIGNED_OUT') {
-        setSupabaseUser(null);
-        setAuthMode(prev => (prev === 'supabase' ? null : prev));
-      }
-    });
-    return () => {
-      mounted = false;
-      subscription.unsubscribe();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // User Profile State
@@ -191,80 +115,16 @@ export function AppProvider({ children }) {
   };
 
   // Auth Handlers
-  // handleLogin returns { ok: true } on success, or { ok: false, error }
-  // when Supabase sign-in fails, so the Login page can show the real error.
-  // Demo logins and the unconfigured (Local Prototype Mode) path keep the
-  // old behaviour: local state only, no Supabase account needed.
-  const handleLogin = async (email, password, isDemo = false) => {
+  const handleLogin = (email, password, isDemo = false) => {
+    setIsAuthenticated(true);
+    setUserRole('candidate');
     if (isDemo) {
-      setIsAuthenticated(true);
-      setUserRole('candidate');
-      setAuthMode('demo');
       setUser(INITIAL_USER);
       showToast("Signed in as Demo Candidate (Rahul Sharma)!");
-      setCurrentPage('dashboard');
-      return { ok: true };
-    }
-
-    if (!isSupabaseConfigured()) {
-      setIsAuthenticated(true);
-      setUserRole('candidate');
-      setAuthMode('demo');
+    } else {
       showToast(`Welcome back, ${email.split('@')[0]}!`);
-      setCurrentPage('dashboard');
-      return { ok: true };
     }
-
-    try {
-      const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-      if (error) return { ok: false, error: friendlyAuthError(error) };
-      if (data?.user) {
-        const profile = await fetchOrCreateProfile(data.user);
-        applySupabaseUser(data.user, profile);
-        showToast(`Welcome back, ${data.user.email.split('@')[0]}!`);
-        setCurrentPage('dashboard');
-      }
-      return { ok: true };
-    } catch (err) {
-      return { ok: false, error: friendlyAuthError(err) };
-    }
-  };
-
-  // Creates a Supabase account, then upserts the profiles row (id = auth
-  // user id, role 'candidate'). When email confirmation is on, sign-up
-  // returns no session: the caller shows a "check your email" notice and
-  // the profile row is created on first sign-in instead.
-  // Returns { ok: true } or { ok: true, needsConfirmation: true } or
-  // { ok: false, error }.
-  const handleSignup = async (name, degree, email, password) => {
-    if (!isSupabaseConfigured()) {
-      setIsAuthenticated(true);
-      setUserRole('candidate');
-      setAuthMode('demo');
-      setUser(prev => ({ ...prev, name, email, degree }));
-      showToast(`Welcome, ${name}!`);
-      setCurrentPage('dashboard');
-      return { ok: true };
-    }
-
-    try {
-      const { data, error } = await supabase.auth.signUp({
-        email,
-        password,
-        options: { data: { full_name: name, degree } },
-      });
-      if (error) return { ok: false, error: friendlyAuthError(error) };
-      if (data?.session && data?.user) {
-        const profile = await fetchOrCreateProfile(data.user);
-        applySupabaseUser(data.user, profile);
-        showToast(`Welcome, ${name}!`);
-        setCurrentPage('dashboard');
-        return { ok: true };
-      }
-      return { ok: true, needsConfirmation: true };
-    } catch (err) {
-      return { ok: false, error: friendlyAuthError(err) };
-    }
+    setCurrentPage('dashboard');
   };
 
   const handleAdminLogin = () => {
@@ -274,16 +134,7 @@ export function AppProvider({ children }) {
     setCurrentPage('admin');
   };
 
-  const handleLogout = async () => {
-    if (authMode === 'supabase' && supabase) {
-      try {
-        await supabase.auth.signOut();
-      } catch (err) {
-        console.warn('[Supabase] sign out failed:', err?.message || err);
-      }
-    }
-    setSupabaseUser(null);
-    setAuthMode(null);
+  const handleLogout = () => {
     setIsAuthenticated(false);
     setUserRole('candidate');
     setCurrentPage('login');
@@ -521,13 +372,6 @@ export function AppProvider({ children }) {
     };
     setAdminLogs(prev => [newLog, ...prev.slice(0, 9)]);
 
-    // Save to Supabase when signed in with a real account. Skipped silently
-    // in demo / local mode, and never allowed to break the report flow.
-    if (authMode === 'supabase' && supabaseUser) {
-      saveInterviewToSupabase({ userId: supabaseUser.id, interview: activeInterview, report: reportObj })
-        .catch(() => { /* save helper already logs; never interrupt the flow */ });
-    }
-
     setActiveInterview(null);
     setCurrentPage('report');
     showToast("Interview completed! Report generated successfully.");
@@ -615,12 +459,6 @@ export function AppProvider({ children }) {
 
   // Reset demo data to factory defaults
   const handleResetData = () => {
-    if (authMode === 'supabase' && supabase) {
-      // Keep auth state consistent: a reset also signs the real account out.
-      supabase.auth.signOut().catch(() => {});
-    }
-    setSupabaseUser(null);
-    setAuthMode(null);
     localStorage.removeItem('interviewiq_user');
     localStorage.removeItem('interviewiq_history');
     localStorage.removeItem('interviewiq_candidates');
@@ -646,10 +484,6 @@ export function AppProvider({ children }) {
         userRole,
         setUserRole,
         backendStatus,
-        authMode,
-        supabaseUser,
-        authLoading,
-        supabaseEnabled: isSupabaseConfigured(),
         user,
         setUser,
         adminCandidates,
@@ -670,7 +504,6 @@ export function AppProvider({ children }) {
         toastMessage,
         showToast,
         handleLogin,
-        handleSignup,
         handleAdminLogin,
         handleLogout,
         handleStartInterview,
