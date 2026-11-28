@@ -1,12 +1,43 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { ProgressBar } from '../components/common/ProgressBar';
+import { fetchSupabaseHistory } from '../services/supabaseData';
 
 export function InterviewHistoryPage() {
-  const { pastInterviews, setCurrentPage, setSelectedRole, setLatestReport } = useApp();
+  const { pastInterviews, setCurrentPage, setSelectedRole, setLatestReport, authMode, supabaseUser } = useApp();
   const [filterRole, setFilterRole] = useState('ALL');
+  // null = not loaded (use on-device history); [] = signed in, no saved interviews yet.
+  const [supabaseHistory, setSupabaseHistory] = useState(null);
+  const [historyError, setHistoryError] = useState(false);
 
-  const filteredInterviews = pastInterviews.filter(item => {
+  const isSupabaseHistory = authMode === 'supabase' && !!supabaseUser;
+  // Loading while signed in and the Supabase rows have not arrived (or failed).
+  const historyLoading = isSupabaseHistory && supabaseHistory === null && !historyError;
+
+  useEffect(() => {
+    if (!isSupabaseHistory) return;
+    let cancelled = false;
+    fetchSupabaseHistory(supabaseUser.id).then((rows) => {
+      if (cancelled) return;
+      if (rows === null) {
+        // Supabase unreachable — fall back to this device's history.
+        setHistoryError(true);
+        setSupabaseHistory(null);
+      } else {
+        setSupabaseHistory(rows);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isSupabaseHistory, supabaseUser?.id]);
+
+  // Supabase rows only count while signed in with a real account; otherwise
+  // the on-device history shows (also the fallback when Supabase is down).
+  const displayedInterviews =
+    isSupabaseHistory && supabaseHistory !== null ? supabaseHistory : pastInterviews;
+
+  const filteredInterviews = displayedInterviews.filter(item => {
     if (filterRole === 'ALL') return true;
     return item.roleId === filterRole;
   });
@@ -40,13 +71,20 @@ export function InterviewHistoryPage() {
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '0.25rem' }}>
             <span className="badge badge-primary">Evaluation Archive</span>
-            <span className="badge badge-neutral">{pastInterviews.length} Sessions Logged</span>
+            <span className="badge badge-neutral">{displayedInterviews.length} Sessions Logged</span>
+            {isSupabaseHistory && supabaseHistory !== null && (
+              <span className="badge badge-success">Saved in Supabase</span>
+            )}
           </div>
           <h2 style={{ fontSize: '1.5rem', fontWeight: 800, color: 'var(--text-primary)' }}>
             Mock Interview History & Score Trends
           </h2>
           <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
-            Review past evaluated sessions, score progressions, and historical feedback reports.
+            {isSupabaseHistory && historyLoading
+              ? 'Loading your saved interviews from Supabase…'
+              : isSupabaseHistory && historyError
+                ? 'Could not reach Supabase — showing history saved on this device.'
+                : 'Review past evaluated sessions, score progressions, and historical feedback reports.'}
           </p>
         </div>
 

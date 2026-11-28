@@ -2,8 +2,11 @@ import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
 
 export function LoginPage() {
-  const { handleLogin, handleAdminLogin, setCurrentPage } = useApp();
+  const { handleLogin, handleSignup, handleAdminLogin, setCurrentPage, supabaseEnabled } = useApp();
   const [activeTab, setActiveTab] = useState('login'); // 'login' or 'signup'
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [authError, setAuthError] = useState(null);
+  const [signupNotice, setSignupNotice] = useState(null);
   
   // Login Form State
   const [email, setEmail] = useState('rahul.sharma@university.edu');
@@ -28,7 +31,7 @@ export function LoginPage() {
     return /\S+@\S+\.\S+/.test(str);
   };
 
-  const onSubmitLogin = (e) => {
+  const onSubmitLogin = async (e) => {
     e.preventDefault();
     const errors = {};
 
@@ -45,10 +48,20 @@ export function LoginPage() {
     }
 
     setLoginErrors({});
-    handleLogin(email, password, false);
+    setAuthError(null);
+    setSignupNotice(null);
+    setIsSubmitting(true);
+    try {
+      const result = await handleLogin(email, password, false);
+      if (result && !result.ok) {
+        setAuthError(result.error || 'Sign-in failed. Please try again.');
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const onSubmitSignup = (e) => {
+  const onSubmitSignup = async (e) => {
     e.preventDefault();
     const errors = {};
 
@@ -71,7 +84,24 @@ export function LoginPage() {
     }
 
     setSignupErrors({});
-    handleLogin(signupEmail, signupPassword, false);
+    setAuthError(null);
+    setSignupNotice(null);
+    setIsSubmitting(true);
+    try {
+      const result = await handleSignup(signupName, signupDegree, signupEmail, signupPassword);
+      if (result && !result.ok) {
+        setAuthError(result.error || 'Could not create the account. Please try again.');
+      } else if (result && result.needsConfirmation) {
+        setSignupNotice(
+          `Account created for ${signupEmail}. Check your email for the confirmation link, then sign in here.`
+        );
+        setActiveTab('login');
+        setEmail(signupEmail);
+        setPassword('');
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const onCandidateDemoLogin = () => {
@@ -263,6 +293,53 @@ export function LoginPage() {
             </div>
           </div>
 
+          {/* Real auth errors / signup confirmation notice */}
+          {authError && (
+            <div style={{
+              backgroundColor: '#FEF2F2',
+              border: '1px solid #FECACA',
+              borderRadius: '10px',
+              padding: '0.85rem 1rem',
+              marginBottom: '1.25rem',
+              color: '#B91C1C',
+              fontSize: '0.85rem',
+              fontWeight: 600,
+              lineHeight: 1.5
+            }}>
+              {authError}
+            </div>
+          )}
+          {signupNotice && (
+            <div style={{
+              backgroundColor: '#ECFDF5',
+              border: '1px solid #A7F3D0',
+              borderRadius: '10px',
+              padding: '0.85rem 1rem',
+              marginBottom: '1.25rem',
+              color: '#065F46',
+              fontSize: '0.85rem',
+              fontWeight: 600,
+              lineHeight: 1.5
+            }}>
+              {signupNotice}
+            </div>
+          )}
+          {!supabaseEnabled && (
+            <div style={{
+              backgroundColor: '#FFFBEB',
+              border: '1px solid #FDE68A',
+              borderRadius: '10px',
+              padding: '0.75rem 1rem',
+              marginBottom: '1.25rem',
+              color: '#92400E',
+              fontSize: '0.8rem',
+              fontWeight: 600,
+              lineHeight: 1.5
+            }}>
+              Running in Local Prototype Mode — sign-in works locally only. Connect Supabase to use real accounts.
+            </div>
+          )}
+
           {activeTab === 'login' ? (
             <form onSubmit={onSubmitLogin}>
               <div className="form-group">
@@ -323,10 +400,11 @@ export function LoginPage() {
 
               <button
                 type="submit"
+                disabled={isSubmitting}
                 className="btn btn-primary btn-lg"
-                style={{ width: '100%', fontWeight: 700 }}
+                style={{ width: '100%', fontWeight: 700, opacity: isSubmitting ? 0.7 : 1 }}
               >
-                Sign In to Dashboard
+                {isSubmitting ? 'Signing in…' : 'Sign In to Dashboard'}
               </button>
             </form>
           ) : (
@@ -397,10 +475,11 @@ export function LoginPage() {
 
               <button
                 type="submit"
+                disabled={isSubmitting}
                 className="btn btn-primary btn-lg"
-                style={{ width: '100%', fontWeight: 700, marginTop: '0.5rem' }}
+                style={{ width: '100%', fontWeight: 700, marginTop: '0.5rem', opacity: isSubmitting ? 0.7 : 1 }}
               >
-                Create Account & Enter Dashboard
+                {isSubmitting ? 'Creating account…' : 'Create Account & Enter Dashboard'}
               </button>
             </form>
           )}
