@@ -3,24 +3,42 @@ import React, { useState, useEffect, useRef } from 'react';
 export function WebcamStream({ isVideoMode = true, candidateName = "Rahul Sharma", videoRef: externalVideoRef }) {
   const internalVideoRef = useRef(null);
   const videoRef = externalVideoRef || internalVideoRef;
+  const streamRef = useRef(null);
   const [hasCameraPermission, setHasCameraPermission] = useState(false);
   const [cameraActive, setCameraActive] = useState(true);
 
+  // Attach the live stream to the <video> element whenever both exist.
+  const attachStream = () => {
+    const video = videoRef.current;
+    const stream = streamRef.current;
+    if (video && stream && video.srcObject !== stream) {
+      video.srcObject = stream;
+      video.play().catch(() => {});
+    }
+  };
+
   useEffect(() => {
+    let cancelled = false;
     let stream = null;
 
     async function initCamera() {
-      if (!isVideoMode || !cameraActive) return;
+      if (!isVideoMode || !cameraActive) {
+        setHasCameraPermission(false);
+        return;
+      }
       try {
         if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
           stream = await navigator.mediaDevices.getUserMedia({
             video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
             audio: false
           });
-          if (videoRef.current) {
-            videoRef.current.srcObject = stream;
-            setHasCameraPermission(true);
+          if (cancelled) {
+            stream.getTracks().forEach(track => track.stop());
+            return;
           }
+          streamRef.current = stream;
+          attachStream();
+          setHasCameraPermission(true);
         }
       } catch (err) {
         console.log("Webcam access fallback to clean simulated telemetry view.", err);
@@ -31,11 +49,21 @@ export function WebcamStream({ isVideoMode = true, candidateName = "Rahul Sharma
     initCamera();
 
     return () => {
+      cancelled = true;
       if (stream) {
         stream.getTracks().forEach(track => track.stop());
       }
+      if (streamRef.current === stream) {
+        streamRef.current = null;
+      }
     };
   }, [isVideoMode, cameraActive, videoRef]);
+
+  // If the <video> element remounts after the stream is ready (for
+  // example the camera was toggled off and back on), re-attach it.
+  useEffect(() => {
+    if (hasCameraPermission) attachStream();
+  }, [hasCameraPermission, videoRef]);
 
   const toggleCamera = () => {
     setCameraActive(!cameraActive);
@@ -59,15 +87,20 @@ export function WebcamStream({ isVideoMode = true, candidateName = "Rahul Sharma
       alignItems: 'center',
       justifyContent: 'center'
     }}>
-      {cameraActive && hasCameraPermission ? (
-        <video
-          ref={videoRef}
-          autoPlay
-          playsInline
-          muted
-          style={{ width: '100%', height: '100%', objectFit: 'cover', transform: 'scaleX(-1)' }}
-        />
-      ) : cameraActive ? (
+      {cameraActive ? (
+        <>
+          {/* The <video> must stay mounted while the camera is on: the
+              stream is attached to it as soon as permission is granted.
+              Hiding it with CSS until the stream is ready keeps the
+              placeholder visible meanwhile without unmounting it. */}
+          <video
+            ref={videoRef}
+            autoPlay
+            playsInline
+            muted
+            style={{ width: '100%', height: '100%', objectFit: 'cover', transform: 'scaleX(-1)', display: hasCameraPermission ? 'block' : 'none' }}
+          />
+          {!hasCameraPermission && (
         // Minimalist Clean Telemetry & Candidate Stream Box without external images
         <div style={{
           position: 'relative',
@@ -130,6 +163,8 @@ export function WebcamStream({ isVideoMode = true, candidateName = "Rahul Sharma
             </span>
           </div>
         </div>
+          )}
+        </>
       ) : (
         <div style={{ color: '#94A3B8', textAlign: 'center', padding: '1.5rem' }}>
           <div style={{ fontSize: '0.9rem', fontWeight: 700, color: '#F1F5F9' }}>Camera Disabled</div>
